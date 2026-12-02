@@ -1,0 +1,228 @@
+---
+title: "Analysis Report 1: Attacking Activity and Match Outcomes in the Premier League"
+author: "Joshua Lee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  pdf_document:
+    fig_caption: true
+    number_sections: true
+geometry: margin=0.85in
+fontsize: 10pt
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+knitr::opts_chunk$set(echo=TRUE, message=FALSE, warning=FALSE, fig.width=7, fig.height=3.8, fig.align='center')
+```
+
+# Data
+
+## Name and source
+
+
+
+
+
+I obtained the 2025-26 English Premier League match dataset from the
+[Football Datasets GitHub repository](https://github.com/datasets/football-datasets/blob/main/datasets/premier-league/season-2526.csv),
+posted by the `datasets` organization. The repository states that the
+current data are updated daily. I downloaded this version on September
+20, 2026.
+
+
+
+## Collector and purpose
+
+
+
+
+The GitHub repository states that the data are sourced from Football-Data.co.uk, but it does not clearly identify who originally collected each match statistic. The dataset is provided as a record of Premier League match results and statistics for analysis, education, and research.
+
+
+
+## Collection
+
+
+
+
+The data were sourced from Football-Data.co.uk and organized by season in the GitHub repository. This file covers Premier League matches from August 15, 2025 through May 24, 2026, and one row represents one match, pairing a home team with an away team and recording the match result and statistics for both teams.
+
+
+
+## Licence and permissions
+
+
+
+
+The GitHub repository states that the league datasets are available under the Open Data Commons Public Domain Dedication and License (PDDL) v1.0, which permits the data to be used, modified, and shared.
+
+
+
+## Structure
+
+```{r load-data}
+d <- read_csv("data/season-2526.csv", show_col_types=FALSE)
+```
+
+The source file contains `r nrow(d)` matches (rows) and `r ncol(d)` columns. The key variables are:
+
+| Column | Meaning | Stored as | Units | Observed range or levels |
+|:--|:--|:--|:--|:--|
+| `HomeTeam`, `AwayTeam` | Home and away clubs | `chr` | clubs | `r n_distinct(d$HomeTeam)` home-team names |
+| `HS`, `AS` | Home and away total shots | `dbl` | shots/match | `r min(d$HS)`–`r max(d$HS)`; `r min(d$AS)`–`r max(d$AS)` |
+| `HST`, `AST` | Home and away shots on target | `dbl` | shots/match | `r min(d$HST)`–`r max(d$HST)`; `r min(d$AST)`–`r max(d$AST)` |
+| `FTR` | Full-time result from home perspective | `chr` | category | H: `r sum(d$FTR=='H')`; D: `r sum(d$FTR=='D')`; A: `r sum(d$FTR=='A')` |
+
+`FTR` codes mean home win (H), draw (D), and away win (A). Other columns record date, goals, halftime results, referee, fouls, corners, and cards.
+
+## Missing values
+
+```{r data-checks}
+sum(is.na(d))
+sum(duplicated(d))
+```
+
+There are `r sum(is.na(d))` missing cells across the source table, including `r sum(is.na(d[,c('HS','AS','HST','AST','FTR')]))` in the variables used here. No missing-value marker or implausible sentinel value was identified in Lab 2's review of the CSV and numeric ranges. No observations were excluded for missingness.
+
+## Known issues
+
+The GitHub repository names Football-Data.co.uk as the source, but does not clearly identify the original collector of each match statistic. There are `r sum(duplicated(d))` exact duplicate rows; the date is read as a date, and the shot variables are numeric. This single-season dataset does not include shot quality (expected goals) or detailed match state.
+
+## Changes to the data
+
+The raw CSV is not edited. For the analysis, I reorganize each match into one home-team observation and one away-team observation. This creates comparable team-level counts and converts the home-perspective result code into Win, Draw, or Loss for each team.
+
+## Citation
+
+
+
+
+
+datasets (2026). Football datasets: English Premier League 2025-26
+season. GitHub.
+https://github.com/datasets/football-datasets/blob/main/datasets/premier-league/season-2526.csv.
+Accessed September 20, 2026.
+
+Football-Data.co.uk (2026). Football Results, Statistics & Soccer
+Betting Odds Data. Football-Data.co.uk.
+https://www.football-data.co.uk/. Accessed September 20, 2026.
+
+
+
+# Research question
+
+Soccer teams can create attacking pressure by taking shots, but a high volume of shots does not necessarily lead to a favorable result. Comparing total shots with shots on target can show whether attacking volume or on-target attempts better distinguish match outcomes, and whether the pattern varies by venue.
+
+**Research question:** How do the distributions of total shots and shots on target (counts per team per match) differ among wins, draws, and losses in the 2025–26 Premier League, and how does the total-shot comparison vary between home and away teams?
+
+# Data wrangling
+
+```{r wrangling}
+team_matches <- bind_rows(
+  d |>
+    transmute(Date, team = HomeTeam, opponent = AwayTeam,
+              venue = "Home", shots = HS, shots_on_target = HST,
+              result = case_when(FTR == "H" ~ "Win",
+                                 FTR == "D" ~ "Draw",
+                                 FTR == "A" ~ "Loss")),
+  d |>
+    transmute(Date, team = AwayTeam, opponent = HomeTeam,
+              venue = "Away", shots = AS, shots_on_target = AST,
+              result = case_when(FTR == "A" ~ "Win",
+                                 FTR == "D" ~ "Draw",
+                                 FTR == "H" ~ "Loss"))
+) |>
+  mutate(result = factor(result, levels=c("Loss","Draw","Win")),
+         venue = factor(venue, levels=c("Away","Home")))
+
+nrow(team_matches)
+colSums(is.na(team_matches[,c("shots","shots_on_target","result","venue")]))
+```
+
+Each of the `r nrow(d)` matches contributes two observations, yielding `r nrow(team_matches)` team-match rows. The selected analysis variables contain `r sum(is.na(team_matches[,c('shots','shots_on_target','result','venue')]))` missing values; no rows are removed. The result levels are explicitly ordered for consistent figure panels.
+
+# Variables of interest
+
+The variables below are analyzed at the team-match level rather than the original match level. Shot counts are discrete quantitative variables stored as `dbl` in R. The result and venue variables are nominal categorical variables originally read as `chr` and converted to `factor` during data wrangling.
+
+- `shots`: total attempts by a team in one match, in shots; range `r min(team_matches$shots)`–`r max(team_matches$shots)`, median `r median(team_matches$shots)`.
+- `shots_on_target`: attempts on target by a team in one match, in shots; range `r min(team_matches$shots_on_target)`–`r max(team_matches$shots_on_target)`, median `r median(team_matches$shots_on_target)`.
+- `result`: the team's full-time outcome (Win, Draw, Loss); counts are `r sum(team_matches$result=='Win')`, `r sum(team_matches$result=='Draw')`, and `r sum(team_matches$result=='Loss')`, respectively.
+- `venue`: whether the team played Home or Away; `r sum(team_matches$venue=='Home')` and `r sum(team_matches$venue=='Away')` observations, respectively.
+
+# Figures and interpretations
+
+## Figure 1: Total shots across outcomes
+
+```{r figure-one, fig.cap="Total shots per team per match, separated by match outcome. Each histogram bar counts team-match observations in a two-shot interval; the panels reveal the overlap in shot volume among losses, draws, and wins."}
+ggplot(team_matches, aes(x=shots)) +
+  geom_histogram(binwidth=2, boundary=0, fill="steelblue4", color="white") +
+  facet_wrap(~result, nrow=1) +
+  labs(x="Total shots per team per match (shots)",
+       y="Number of team-match observations") +
+  theme_minimal(base_size=10)
+```
+
+```{r numbers-one}
+team_matches |>
+  group_by(result) |>
+  summarise(n=n(), median_shots=median(shots),
+            mean_shots=mean(shots), .groups="drop")
+```
+
+Figure 1 compares the distribution of total shots across results. Winning teams had a median of `r median(team_matches$shots[team_matches$result=='Win'])` shots, compared with `r median(team_matches$shots[team_matches$result=='Draw'])` for draws and `r median(team_matches$shots[team_matches$result=='Loss'])` for losses. The distributions overlap considerably, so total shot volume alone does not reliably distinguish outcomes. The figure describes an association and cannot establish whether additional shots caused a win.
+
+## Figure 2: Shots on target across outcomes
+
+```{r figure-two, fig.cap="Shots on target per team per match by outcome. Each point represents one team in one match, while boxplots summarize the distributions; winners generally have higher on-target counts, despite substantial overlap."}
+ggplot(team_matches, aes(x=result, y=shots_on_target)) +
+  geom_boxplot(outlier.shape=NA, fill="grey92") +
+  geom_jitter(width=.14, height=0, alpha=.23, size=.85) +
+  labs(x="Match result", y="Shots on target per team per match (shots)") +
+  theme_minimal(base_size=10)
+```
+
+```{r numbers-two}
+team_matches |>
+  group_by(result) |>
+  summarise(n=n(), median_on_target=median(shots_on_target),
+            mean_on_target=mean(shots_on_target), .groups="drop")
+```
+
+Figure 2 shifts attention from all attempts to shots on target. The median was `r median(team_matches$shots_on_target[team_matches$result=='Win'])` for winning teams, `r median(team_matches$shots_on_target[team_matches$result=='Draw'])` for drawing teams, and `r median(team_matches$shots_on_target[team_matches$result=='Loss'])` for losing teams. On-target attempts separate outcomes more clearly than raw shot counts in these descriptive comparisons, although the groups overlap. These data do not show that increasing on-target attempts by itself would cause a team to win.
+
+## Figure 3: Home and away comparisons
+
+```{r figure-three, fig.cap="Total shots by match outcome and venue. Each point is a team-match observation, with boxplots comparing shot distributions on common axes in separate away and home panels."}
+ggplot(team_matches, aes(x=result, y=shots)) +
+  geom_boxplot(outlier.shape=NA, fill="grey92") +
+  geom_jitter(width=.14, height=0, alpha=.22, size=.75) +
+  facet_wrap(~venue) +
+  labs(x="Match result", y="Total shots per team per match (shots)") +
+  theme_minimal(base_size=10)
+```
+
+```{r numbers-three}
+team_matches |>
+  group_by(venue, result) |>
+  summarise(n=n(), median_shots=median(shots), .groups="drop")
+team_matches |>
+  group_by(venue) |>
+  summarise(median_shots=median(shots), .groups="drop")
+```
+
+Figure 3 adds venue to the outcome comparison. Home teams took a median of `r median(team_matches$shots[team_matches$venue=='Home'])` shots, compared with `r median(team_matches$shots[team_matches$venue=='Away'])` away. Within both panels, shot totals for wins, draws, and losses still overlap, so the home–away distinction provides important context but does not make shot volume a clear predictor of results. The figure cannot determine whether venue itself caused the difference, because teams and opponents may differ in other ways.
+
+# Discussion
+
+**Summary.** In this Premier League season, the distributions of both total shots and shots on target varied with match result, but shots on target showed a clearer separation between wins, draws, and losses. Total shots had substantial overlap among outcomes (Figure 1), while winners generally registered more on-target attempts (Figure 2). Home teams also recorded more shots overall than away teams, yet the outcome distributions still overlapped within both venues (Figure 3).
+
+**Implications.** Analysts describing attacking performance should avoid treating a high shot count alone as evidence of a strong match outcome. Shots on target may be more informative for comparing the outcomes in this dataset, especially when venue is considered alongside shot volume.
+
+**Limitations.** The data cover one Premier League season, so these patterns may not generalize across years or competitions. Shots on target count attempts that reached the target, but not the difficulty or expected quality of chances. Match outcomes and shooting statistics are measured in the same game; score effects, opponent strength, and game state may influence both, so the observed relationships are not causal.
+
+**Future directions.** A follow-up could combine several Premier League seasons, recreate these comparisons separately by season, and assess whether the observed differences persist. Adding expected-goals data and measures of match state would also help distinguish shot quantity from chance quality.
+
+# Generative AI disclosure
+
+I used ChatGPT to help structure the R Markdown code and figures and review the wording and interpretations. I reviewed the analysis and remain responsible for the submitted work.
